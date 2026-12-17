@@ -1,1139 +1,657 @@
-# Cadrs CAD SDK API Documentation
+# Cadrs API Reference (English)
 
-This document provides detailed API documentation for the Cadrs CAD SDK.
+> This document organizes Cadrs' current public API by module. Content reflects the actual code under `src/`; for full signatures and rustdoc comments, see the source or run `cargo doc --open`.
+>
+> **Language**: English · [简体中文](docs/zh-CN/API.md) ｜ Related: [README](README.md) · [Architecture](docs/ARCHITECTURE.md)
+
+## Table of Contents
+
+- [Conventions](#conventions)
+- [Module Cheat Sheet](#module-cheat-sheet)
+- [Core Modules](#core-modules)
+  - [data_structure: Document Object Model](#data_structure-document-object-model)
+  - [geometry: Primitives & Algorithms](#geometry-primitives--algorithms)
+  - [math: Math Fundamentals](#math-math-fundamentals)
+  - [error: Unified Errors](#error-unified-errors)
+- [Application & Commands](#application--commands)
+  - [api: Public API & Plugin Framework](#api-public-api--plugin-framework)
+  - [command: Command System](#command-command-system)
+  - [history: Undo & History](#history-undo--history)
+- [Interaction & Editing](#interaction--editing)
+  - [selection](#selection)
+  - [snap: Object Snap](#snap-object-snap)
+  - [grid: Grid & Ortho](#grid-grid--ortho)
+  - [edit: Transform & Edit](#edit-transform--edit)
+  - [grip_editor](#grip_editor)
+  - [layer: Layer Manager](#layer-layer-manager)
+  - [line_type: Linetypes & Lineweights](#line_type-linetypes--lineweights)
+  - [group](#group)
+  - [constraint: Geometric Constraints](#constraint-geometric-constraints)
+- [Dimensions & Annotation Objects](#dimensions--annotation-objects)
+  - [dimension](#dimension)
+  - [text: Text & Multiline Text](#text-text--multiline-text)
+  - [hatch: Hatch & Gradient Fills](#hatch-hatch--gradient-fills)
+  - [geometric_tolerance](#geometric_tolerance)
+  - [multileader](#multileader)
+  - [welding_symbol](#welding_symbol)
+  - [surface_texture](#surface_texture)
+  - [block_attribute / dynamic_block / parameter](#block_attribute--dynamic_block--parameter)
+- [Data Exchange & Presentation](#data-exchange--presentation)
+  - [io: Import / Export](#io-import--export)
+  - [render](#render)
+  - [measurement](#measurement)
+  - [spatial: Spatial Indexes](#spatial-spatial-indexes)
+  - [layout: Layout & Plot](#layout-layout--plot)
+  - [sheet_set / xref / xdata / ole](#sheet_set--xref--xdata--ole)
+  - [performance](#performance)
+- [Complete Example](#complete-example)
+- [Feature Flags](#feature-flags)
+- [Error Handling Cheat Sheet](#error-handling-cheat-sheet)
+
+---
+
+## Conventions
+
+| Topic | Convention |
+|-------|------------|
+| Crate name | `cadrs` in code (package name `Cadrs`) |
+| Units | Lengths default to millimeters (document units); angles are always **radians**, except drawing APIs such as `Renderer::draw_arc`, which take degrees |
+| Coordinates | Right-handed Cartesian; model space y-axis points up; screen pixels y-axis points down (flipped by `Viewport::world_to_screen`) |
+| Identifiers | `ObjectId` wraps a 128-bit UUID; `ObjectId::nil()` / `null()` mean "unset" |
+| Facade | `src/lib.rs`; re-exports `Vector2`, `Entity`, `ObjectId`, `Layer`, `Document` at the crate root |
+| Factory functions | `data_structure::make_*` keep `EntityType` and `EntityGeometry` paired automatically |
+
+---
+
+## Module Cheat Sheet
+
+| Module | Main Entry Points | Notes |
+|--------|-------------------|-------|
+| `data_structure` | `Document`, `Entity`, `Layer`, `Block`, `BlockReference`, `ObjectId`, `make_*` | Document object model |
+| `geometry` | `Point`, `Line`, `Circle`, `Arc`, `Ellipse`, `Polyline`, `BSpline`, `NURBS`, `Curve`, `algorithms`, `intersection` | Primitives and algorithms |
+| `math` | `Vector2`, `Matrix3`, `Matrix4`, `Transform2D` | Math foundations |
+| `error` | `CadError`, `CadResult`, `Validate`, `validation`, `numeric` | Unified errors and validation |
+| `api` | `plugin::*`, `error::{CADError, CADResult}` | Plugin framework |
+| `command` | `Command`, `CommandContext`, `CommandResult`, `CommandManager`, `CommandRegistry`, `CommandBuilder` | Command system |
+| `history` | `HistoryManager`, `HistoryAction`, `DocumentHistoryManager`, `OpHistory` | Undo/redo, transactions, snapshots |
+| `selection` | `SelectionManager`, `SelectionSet`, `SelectionMode`, `SelectionFilter` | Selection |
+| `snap` | `SnapManager`, `SnapType`, `Snapshot`, `OsnapTracker` | Object snap |
+| `grid` | `Grid`, `GridSettings`, `Ortho`, `OrthoMode` | Grid and ortho |
+| `edit` | `MoveTool`, `RotateTool`, `ScaleTool`, `MirrorTool`, `ArrayTool`, `Transform2D`, `transform_entity` | Transform and edit |
+| `grip_editor` | `Grip`, `GripEditor`, `EntityGrips`, `GripOptions` | Grip editing |
+| `layer` | `LayerManager`, `layer::Layer`, `LayerFilter`, `LayerStateManager` | Layer manager (distinct from `data_structure::Layer`) |
+| `line_type` | `Linetype`, `LinetypePattern`, `LinetypeManager`, `Lineweight` | Linetypes and lineweights |
+| `group` | `Group`, `GroupManager` | Groups |
+| `constraint` | `GeometricConstraint`, `ConstraintEntity`, `GeometricSolver`, `SolverState` | Geometric constraint solver |
+| `dimension` | `strokes::{make_linear, make_radial, make_angular, decompose}`, `LinearDimension`, `AngularDimension`, `RadialDimension`, `OrdinateDimension`, `Leader`, `DimensionStyle` | Dimensions |
+| `text` | `Text`, `TextBuilder`, `MText`, `TextStyle`, `TextStyleManager` | Text |
+| `hatch` | `Hatch`, `HatchPattern`, `HatchLine`, `GradientFill`, `PatternLibrary` | Hatch and gradient fills |
+| `geometric_tolerance` | `GeometricTolerance`, `FeatureControlFrame`, `ToleranceFrame`, `DatumReference` | GD&T |
+| `multileader` | `Multileader`, `MultileaderBuilder`, `LeaderLine`, `Arrowhead`, `MultileaderManager` | Multileaders |
+| `welding_symbol` | `WeldingSymbol`, `BasicWeldSymbol`, `WeldReferenceLine` | Welding symbols |
+| `surface_texture` | `SurfaceTexture`, `SurfaceTextureSymbol`, `SurfaceTextureAnnotation` | Surface texture |
+| `block_attribute` | `Attribute`, `AttributeDefinition`, `BlockTable`, `InsertEntity` | Block attributes and block table |
+| `dynamic_block` | `DynamicBlock`, `BlockParameter`, `BlockAction`, `DynamicBlockManager` | Dynamic blocks |
+| `parameter` | `Parameter`, `ParameterManager`, `ParameterExpression` | Parameters and expressions |
+| `io` | `dxf`, `svg`, `eps`, `pdf`, `wmf`, `raster`, `step`, `iges`, `dwg`, `ImporterRegistry`, `ExporterRegistry` | Import / export |
+| `render` | `Viewport`, `tessellation`, `Renderer`, `RenderStyle`, `RenderQueue`, `RenderBackend`, `SVGRendererImpl` | Rendering and tessellation |
+| `measurement` | `MeasurementCalculator`, `entity_length`, `entity_area`, `MeasurementUnit` | Measurement |
+| `spatial` | `RTree`, `QuadtreeNode`, `GridIndex`, `BoundingBox2D`, `SpatialIndexFactory` | Spatial indexes |
+| `layout` | `Layout`, `LayoutManager`, `PlotSettings`, `PaperSize`, `Viewport` | Layout and plotting |
+| `sheet_set` | `SheetSet`, `Sheet`, `SheetSetManager`, `RevisionTable` | Sheet sets |
+| `xref` | `XrefManager`, `XrefDefinition`, `XrefInstance`, `XrefType` | External references |
+| `xdata` | `XData`, `XDataSet`, `ExtendedDataRegistry` | Extended data |
+| `ole` | `OleObject`, `OleManager` | OLE objects |
+| `performance` | `SimpleArena`, `ObjectPool<T>`, `ParallelBatcher<T>` | Performance utilities |
+
+---
 
 ## Core Modules
 
-### Data Structure Module
+### data_structure: Document Object Model
 
-The data_structure module provides the foundational data types and structures for CAD document management.
-
-#### Document
+#### `Document`
 
 ```rust
-pub struct Document {
-    layers: LayerManager,
-    blocks: BlockManager,
-    entities: EntityContainer,
-    current_layer: Option<LayerId>,
+pub struct Document { /* entities, layers, blocks, block_references, units, active_space, ... */ }
+
+impl Document {
+    pub fn new(name: String) -> Self;                 // pre-creates "ModelSpace" and "PaperSpace" layers; millimeters
+    pub fn add_entity(&mut self, entity: Entity) -> ObjectId;
+    pub fn remove_entity(&mut self, id: &ObjectId) -> bool;
+    pub fn get_entity(&self, id: &ObjectId) -> Option<&Entity>;
+    pub fn add_layer(&mut self, layer: Layer) -> ObjectId;
+    pub fn add_block(&mut self, block: Block) -> ObjectId;
+    pub fn add_block_reference(&mut self, block_ref: BlockReference) -> ObjectId;
+    pub fn bounding_box(&self) -> Option<(Point, Point)>; // currently sums only Point/Line/Circle
+    // plus accessors such as entity_count() / entities() / layers() / model_space() / paper_space()
 }
 ```
 
-**Methods:**
+- Objects are inserted into hash maps keyed by their own `id`, so **an existing id is overwritten**; these methods return `ObjectId`, not `Result`.
+- The `ObjectId`s returned by `model_space()` and `paper_space()` are the ids of the two default layers created by `Document::new`.
+- `bounding_box()` currently computes only for `Point`, `Line`, and `Circle`; use `render::tessellation::document_bbox` for full extents.
 
-- `new() -> Document` - Creates a new empty document
-- `add_entity<E: Into<Entity>>(&mut self, entity: E) -> Result<EntityId, CadrsError>` - Adds an entity to the document
-- `remove_entity(&mut self, id: EntityId) -> Result<(), CadrsError>` - Removes an entity from the document
-- `get_entity(&self, id: EntityId) -> Option<&Entity>` - Retrieves an entity by ID
-- `get_entity_mut(&mut self, id: EntityId) -> Option<&mut Entity>` - Retrieves a mutable reference to an entity
-- `set_current_layer(&mut self, layer: &str) -> Result<(), CadrsError>` - Sets the active layer
-- `get_current_layer(&self) -> Option<&Layer>` - Returns the current active layer
-- `add_layer(&mut self, layer: Layer) -> Result<LayerId, CadrsError>` - Adds a new layer
-- `add_block(&mut self, block: Block) -> Result<BlockId, CadrsError>` - Adds a new block definition
-
-#### Entity
+#### `Entity` and `EntityGeometry`
 
 ```rust
 pub struct Entity {
-    id: EntityId,
-    layer: LayerId,
-    visibility: Visibility,
-    line_type: Option<LineTypeId>,
-    properties: EntityProperties,
+    pub id: ObjectId,
+    pub entity_type: EntityType,
+    pub layer_id: ObjectId,
+    pub properties: HashMap<String, String>,
+    pub visibility: Visibility,
+    pub transform: Transform,
+    pub geometry: EntityGeometry,
+}
+
+impl Entity {
+    pub fn new(entity_type: EntityType, geometry: EntityGeometry) -> Self;
+    pub fn geometry(&self) -> &EntityGeometry;
+    pub fn geometry_mut(&mut self) -> &mut EntityGeometry;
+    pub fn set_layer_id(&mut self, layer_id: ObjectId);
+    pub fn bounding_box(&self) -> Option<(Point, Point)>; // Point/Line/Circle only
 }
 ```
 
-**Methods:**
+- `Entity::new` sets `layer_id` to `ObjectId::nil()` (unassigned).
+- `EntityGeometry` variants: `Point`, `Line`, `Circle`, `Arc`, `Ellipse`, `Polyline`, `BSpline`, `NURBS`, `Text`, `Dimension`, `BlockRef`, `Hatch`, `Solid`.
+- `EntityType::Image` exists but currently has no corresponding `EntityGeometry` variant.
+- `Visibility::{Visible, Hidden, Frozen, Locked}`.
 
-- `id(&self) -> EntityId` - Returns the unique entity identifier
-- `layer(&self) -> LayerId` - Returns the layer ID
-- `set_layer(&mut self, layer: LayerId)` - Sets the entity layer
-- `visibility(&self) -> Visibility` - Returns the visibility status
-- `set_visibility(&mut self, visibility: Visibility)` - Sets the visibility
-- `transform(&mut self, transform: &Transformation2D)` - Applies a 2D transformation
-- `bounds(&self) -> Option<BoundingBox>` - Returns the bounding box
-
-#### EntityId
+#### Factory Functions (`data_structure::entity_factory`; most re-exported at the `data_structure` root)
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EntityId(u64);
+pub fn make_entity(geometry: EntityGeometry) -> Entity;
+pub fn make_point(p: Point) -> Entity;
+pub fn make_line(a: Point, b: Point) -> Entity;
+pub fn make_circle(center: Point, radius: f64) -> Entity;
+pub fn make_arc(center: Point, radius: f64, start_angle: f64, end_angle: f64) -> Entity;
+pub fn make_ellipse(center: Point, semi_major: f64, semi_minor: f64, rotation: f64) -> Entity;
+pub fn make_spline(points: &[Point]) -> Option<Entity>;          // returns None if fewer than 3 points
+pub fn make_polyline(points: &[Point], closed: bool) -> Entity;
+pub fn make_solid(points: &[Point], color: (u8, u8, u8)) -> Option<Entity>; // 3–4 points
+pub fn make_hatch(boundary: &[Point], color: (u8, u8, u8)) -> Option<Entity>; // at least 3 points
+pub fn clone_with_new_id(e: &Entity) -> Entity;
 ```
 
-**Methods:**
+> Prefer the factory functions; if you construct `Entity::new` manually you must keep `EntityType` and `EntityGeometry` consistent.
 
-- `new() -> Self` - Creates a new unique ID
-- `as_u64(&self) -> u64` - Returns the raw u64 value
-
-#### Layer
+#### `Layer`, `Block`, `BlockReference`, `ObjectId`
 
 ```rust
-pub struct Layer {
-    name: String,
-    color: Color,
-    visibility: Visibility,
-    line_type: Option<LineTypeId>,
-    plot_style: Option<PlotStyleId>,
-    is_locked: bool,
-    is_frozen: bool,
+let mut layer = Layer::new("Walls".to_string());
+layer.set_color(Color { red: 255, green: 64, blue: 0 });
+layer.set_line_weight(0.5);         // millimeters
+layer.set_visibility(LayerVisibility::Hidden);
+```
+
+- `LayerVisibility::{Visible, Hidden, Frozen, Locked}`; `layer.is_visible()`.
+- `Block::new(name)` + `add_entity(entity)`, storing insertion base point `origin`; add to the document with `Document::add_block`.
+- `BlockReference::new(block_id, insertion_point)`, default scale `(1.0, 1.0)` and rotation `0.0`; offers setters for scale and rotation.
+- `ObjectId::new()` generates a random id; `ObjectId::nil()` / `null()` are all-zero; `as_uuid()`, `get_id()`.
+- `data_structure::SelectionSet` is a named selection set over a `HashSet<ObjectId>` (`new()`, `add`); it differs from `selection::SelectionSet`.
+
+---
+
+### geometry: Primitives & Algorithms
+
+Exports at the `geometry` root:
+
+| Type | Notes / Common Constructors |
+|------|-----------------------------|
+| `Point` | `Point::new(x, y, z)`, `Point::new2d(x, y)`, `Point::origin()`; `distance_to`, `midpoint`, `angle_to`, `to_vector2`, `add_vector`, `scale`; implements `Add`/`Sub`/`Mul`/`Div`/`Neg` |
+| `Line` | `Line::new(start, end)`, `new2d`; `direction()`, `length()`, `midpoint()`, `point_at_parameter(t)`, `is_horizontal()`, `is_vertical()` |
+| `Circle` | `Circle::new(center, radius)` |
+| `Arc` | Constructed from center, radius, start/end angles (radians) |
+| `Ellipse` | Center, semi-major/semi-minor axes (and rotation) |
+| `Polyline` | From `geometry::extended_geometry` (the real implementation, not the legacy `polyline.rs`) |
+| `EllipseArc`, `SplineFittedPolyline` | Also from `extended_geometry` |
+| `BSpline`, `NURBS` | Spline and NURBS curves |
+| `Curve` trait | Unified curve interface |
+| `IntersectionResult` | Intersection result |
+| `algorithms` | Free functions for distance, convex hull, offset, trim, etc. (`pub use algorithms::*`) |
+| `intersection` | Intersection functions; some gated by `nurbs` / `polyline` / `ellipse` features |
+| `boolean` | Polygon boolean operations (`boolean` feature only; `geometry::boolean` module) |
+| `Vector2` | Re-exported from `math` |
+
+---
+
+### math: Math Fundamentals
+
+- `Vector2`: 2D vector (`new(x, y)`, etc.), re-exported at the crate root by `lib.rs`.
+- `Matrix3`, `Matrix4`: 3×3 / 4×4 matrices.
+- `Transform2D`: 2D transform (`translation`, `rotation`, `scale`, `uniform_scale`, `mirror_x`, `mirror_y`, `apply_to_point`, etc.); `edit` also re-exports a `Transform2D` under the same name.
+
+---
+
+### error: Unified Errors
+
+```rust
+pub enum CadError {
+    Geometry { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
+    // ... other variants
 }
+
+pub type CadResult<T> = Result<T, CadError>;
 ```
 
-**Methods:**
+- Variant categories (all struct variants): `Geometry`, `Render`, `IO` (wraps `std::io::Error` directly), `Parse`, `Validation { message, field }`, `Transform`, `Index { message, index, max_index }`, `Document`, `Layer { message, layer_name }`, `Block { message, block_name }`, `Entity { entity_type, entity_id, message }`, `Snap { message, snap_type }`, `Command { command, message }`, etc.; see `src/error.rs` for exact fields.
+- Construction helpers: `CadError::geometry`, `render`, `validation`, `validation_with_field`, `transform`, `index`, `command`, `document`, `layer`, `block`, `entity`, `snap`, `format`, `serialization`.
+- Classification: `is_transient()`, `is_fatal()`, `user_message()`.
+- The `Validate` trait and `validation` submodule (`positive`, `non_negative`, `in_range`, `index`, `non_empty`, `scale_factor`, `angle_radians`, `angle_degrees`, `coordinate`, `safe_mul`, `safe_add`, `safe_div`, `safe_sqrt`, `degrees_to_radians`, `radians_to_degrees`, `approx_eq`, `approx_zero`, `lerp`).
+- With the `io` feature enabled, `error.rs` provides a `From` conversion from `quick_xml::Error` to `CadError`.
 
-- `new(name: &str) -> Self` - Creates a new layer with the given name
-- `name(&self) -> &str` - Returns the layer name
-- `color(&self) -> Color` - Returns the layer color
-- `set_color(&mut self, color: Color)` - Sets the layer color
-- `is_locked(&self) -> bool` - Checks if the layer is locked
-- `set_locked(&mut self, locked: bool)` - Sets the locked state
+---
 
-#### Block
+## Application & Commands
+
+### api: Public API & Plugin Framework
+
+- `api::error::{CADError, CADResult}`: a second error family alongside `error::CadError`.
+- `api::plugin` (re-exported at the `api` root):
+  - `Plugin` (`Send + Sync`), `PluginManager`, `PluginContext`, `PluginRegistry`
+  - `PluginRegistry::new()`, `register_plugin<P: Plugin + 'static>(plugin) -> Result<(), CADError>`, `unregister_plugin(name)`, `get_plugin(name)`, `list_plugins()`
+  - `PluginCommand::new(name, description, handler)` with `with_icon`, `with_category`, `with_parameters`; `register_command`, `find_command`, `list_commands`, `execute_command(name, &[Box<dyn Any>]) -> Result<Box<dyn Any>, CADError>`
+  - `PluginMenu`, `MenuItem`, `MenuPosition`, `PluginToolbar`, `ToolbarItem`, `ToolbarPosition`, `CommandParameter`, `ParameterType`, `PluginInfo`, `PluginLoader` (`add_search_path`, `discover_plugins`), `HookType`, `HookFunction`, `LogLevel`
+
+### command: Command System
 
 ```rust
-pub struct Block {
-    name: String,
-    entities: Vec<Entity>,
-    origin: Point,
-    attributes: Vec<BlockAttribute>,
+pub trait CommandClone {
+    fn clone_command(&self) -> Box<dyn Command>;
 }
-```
 
-**Methods:**
-
-- `new(name: &str) -> Self` - Creates a new block
-- `name(&self) -> &str` - Returns the block name
-- `add_entity<E: Into<Entity>>(&mut self, entity: E)` - Adds an entity to the block
-- `origin(&self) -> Point` - Returns the block origin
-- `set_origin(&mut self, origin: Point)` - Sets the block origin
-- `count(&self) -> usize` - Returns the number of entities
-
-#### Selection
-
-```rust
-pub struct Selection {
-    selected: BTreeSet<EntityId>,
-    highlighted: BTreeSet<EntityId>,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates an empty selection
-- `select(&mut self, id: EntityId)` - Adds an entity to selection
-- `deselect(&mut self, id: EntityId)` - Removes an entity from selection
-- `clear(&mut self)` - Clears all selections
-- `is_selected(&self, id: EntityId) -> bool` - Checks if an entity is selected
-- `selected_ids(&self) -> &BTreeSet<EntityId>` - Returns all selected IDs
-- `toggle(&mut self, id: EntityId)` - Toggles selection state
-
-#### EventSystem
-
-```rust
-pub struct EventSystem {
-    listeners: HashMap<EventType, Vec<Box<dyn EventListener>>>,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new event system
-- `subscribe<E: Event>(&mut self, event_type: E::EventType, listener: impl EventListener)` - Registers an event listener
-- `publish<E: Event>(&self, event: E)` - Publishes an event to all listeners
-- `unsubscribe(&mut self, listener_id: ListenerId)` - Removes a listener
-
-### Geometry Module
-
-The geometry module provides fundamental geometric primitives and operations.
-
-#### Point
-
-```rust
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Point {
-    x: f64,
-    y: f64,
-}
-```
-
-**Methods:**
-
-- `new(x: f64, y: f64) -> Self` - Creates a new point
-- `origin() -> Self` - Returns the origin point (0, 0)
-- `x(&self) -> f64` - Returns the x coordinate
-- `y(&self) -> f64` - Returns the y coordinate
-- `distance_to(&self, other: Point) -> f64` - Calculates distance to another point
-- `midpoint(&self, other: Point) -> Point` - Returns the midpoint
-- `lerp(&self, other: Point, t: f64) -> Point` - Linear interpolation
-- `rotate(&self, angle: f64, center: Point) -> Point` - Rotates around a center point
-- `transform(&self, transform: &Transformation2D) -> Point` - Applies a transformation
-- `polar(&self, radius: f64, angle: f64) -> Point` - Creates a point from polar coordinates
-
-#### Vector2D
-
-```rust
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Vector2D {
-    x: f64,
-    y: f64,
-}
-```
-
-**Methods:**
-
-- `new(x: f64, y: f64) -> Self` - Creates a new vector
-- `zero() -> Self` - Returns the zero vector
-- `from_points(from: Point, to: Point) -> Self` - Creates a vector from two points
-- `length(&self) -> f64` - Returns the vector magnitude
-- `normalize(&self) -> Option<Self>` - Returns a unit vector
-- `dot(&self, other: Vector2D) -> f64` - Dot product
-- `cross(&self, other: Vector2D) -> f64` - Cross product (2D, returns scalar)
-- `angle(&self) -> f64` - Returns the angle in radians
-- `perpendicular(&self) -> Self` - Returns a perpendicular vector
-- `rotate(&self, angle: f64) -> Self` - Rotates the vector
-
-#### Line
-
-```rust
-pub struct Line {
-    start: Point,
-    end: Point,
-}
-```
-
-**Methods:**
-
-- `new(start: Point, end: Point) -> Self` - Creates a new line segment
-- `start(&self) -> Point` - Returns the start point
-- `end(&self) -> Point` - Returns the end point
-- `length(&self) -> f64` - Returns the line length
-- `direction(&self) -> Vector2D` - Returns the direction vector
-- `midpoint(&self) -> Point` - Returns the midpoint
-- `is_point_on(&self, point: Point) -> bool` - Checks if a point lies on the line
-- `closest_point(&self, point: Point) -> Point` - Finds the closest point on the line
-- `distance_to(&self, point: Point) -> f64` - Returns the distance to a point
-- `intersection(&self, other: &Line) -> Option<Point>` - Finds intersection with another line
-
-#### Arc
-
-```rust
-pub struct Arc {
-    center: Point,
-    radius: f64,
-    start_angle: f64,
-    end_angle: f64,
-    is_counter_clockwise: bool,
-}
-```
-
-**Methods:**
-
-- `new(center: Point, radius: f64, start_angle: f64, end_angle: f64) -> Self` - Creates an arc
-- `center(&self) -> Point` - Returns the center point
-- `radius(&self) -> f64` - Returns the radius
-- `start_angle(&self) -> f64` - Returns the start angle in radians
-- `end_angle(&self) -> f64` - Returns the end angle in radians
-- `length(&self) -> f64` - Calculates the arc length
-- `sweep_angle(&self) -> f64` - Returns the sweep angle in radians
-- `start_point(&self) -> Point` - Returns the start point
-- `end_point(&self) -> Point` - Returns the end point
-- `point_at_angle(&self, angle: f64) -> Point` - Returns the point at a given angle
-- `is_counter_clockwise(&self) -> bool` - Checks if arc is drawn CCW
-- `set_counter_clockwise(&mut self, ccw: bool)` - Sets the drawing direction
-
-#### Circle
-
-```rust
-pub struct Circle {
-    center: Point,
-    radius: f64,
-}
-```
-
-**Methods:**
-
-- `new(center: Point, radius: f64) -> Self` - Creates a new circle
-- `center(&self) -> Point` - Returns the center point
-- `radius(&self) -> f64` - Returns the radius
-- `diameter(&self) -> f64` - Returns the diameter
-- `area(&self) -> f64` - Returns the area
-- `circumference(&self) -> f64` - Returns the circumference
-- `point_at_angle(&self, angle: f64) -> Point` - Returns a point on the circumference
-- `is_point_inside(&self, point: Point) -> bool` - Checks if a point is inside
-
-#### Ellipse
-
-```rust
-pub struct Ellipse {
-    center: Point,
-    major_axis: Vector2D,
-    minor_radius: f64,
-    start_parameter: f64,
-    end_parameter: f64,
-}
-```
-
-**Methods:**
-
-- `new(center: Point, major_axis: Vector2D, minor_radius: f64) -> Self` - Creates an ellipse
-- `center(&self) -> Point` - Returns the center
-- `major_axis(&self) -> &Vector2D` - Returns the major axis vector
-- `minor_radius(&self) -> f64` - Returns the minor radius
-- `major_radius(&self) -> f64` - Returns the major radius
-- `eccentricity(&self) -> f64` - Calculates the eccentricity
-- `point_at_parameter(&self, param: f64) -> Point` - Returns a point at parameter value
-
-#### Polyline
-
-```rust
-pub struct Polyline {
-    vertices: Vec<PolylineVertex>,
-    is_closed: bool,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates an empty open polyline
-- `new_closed() -> Self` - Creates a closed polyline
-- `add_vertex(&mut self, vertex: PolylineVertex)` - Adds a vertex
-- `add_point(&mut self, point: Point)` - Adds a point vertex
-- `add_arc(&mut self, point: Point, bulge: f64)` - Adds an arc vertex with bulge factor
-- `is_closed(&self) -> bool` - Checks if polyline is closed
-- `set_closed(&mut self, closed: bool)` - Sets the closed state
-- `vertices(&self) -> &[PolylineVertex]` - Returns all vertices
-- `total_length(&self) -> f64` - Calculates the total length
-- `explode(&self) -> Vec<Line>` - Converts to line segments
-
-#### BSpline
-
-```rust
-pub struct BSpline {
-    control_points: Vec<Point>,
-    degree: usize,
-    knot_vector: Vec<f64>,
-    is_rational: bool,
-    weights: Option<Vec<f64>>,
-}
-```
-
-**Methods:**
-
-- `new(control_points: Vec<Point>, degree: usize) -> Result<Self, BSplineError>` - Creates a B-spline
-- `control_points(&self) -> &[Point]` - Returns control points
-- `degree(&self) -> usize` - Returns the degree
-- `knot_vector(&self) -> &[f64]` - Returns the knot vector
-- `evaluate(&self, t: f64) -> Point` - Evaluates the curve at parameter t
-- `derivative(&self, t: f64) -> Vector2D` - Returns the first derivative
-- `greville_abscissae(&self) -> Vec<f64>` - Returns Greville abscissae for interpolation
-- `insert_knot(&mut self, t: f64, multiplicity: usize) -> Result<(), BSplineError>` - Inserts a knot
-- `elevate_degree(&mut self, amount: usize)` - Elevates the degree
-
-#### Curve
-
-```rust
-pub trait Curve {
-    fn start_point(&self) -> Point;
-    fn end_point(&self) -> Point;
-    fn point_at(&self, t: f64) -> Point;
-    fn tangent_at(&self, t: f64) -> Vector2D;
-    fn length(&self, tolerance: f64) -> f64;
-    fn parameter_from_point(&self, point: Point, tolerance: f64) -> Option<f64>;
-}
-```
-
-Implementations: `Line`, `Arc`, `Circle`, `Ellipse`, `Polyline`, `BSpline`, `NURBS`
-
-#### Intersection
-
-```rust
-pub struct Intersection {
-    pub points: Vec<Point>,
-    pub parameters: Vec<f64>,
-    pub is_tangent: bool,
-}
-```
-
-**Functions:**
-
-- `line_line(line1: &Line, line2: &Line) -> Option<Intersection>` - Intersects two lines
-- `line_circle(line: &Line, circle: &Circle) -> Intersection` - Intersects line and circle
-- `circle_circle(circle1: &Circle, circle2: &Circle) -> Intersection` - Intersects two circles
-- `line_arc(line: &Line, arc: &Arc) -> Intersection` - Intersects line and arc
-- `arc_arc(arc1: &Arc, arc2: &Arc) -> Intersection` - Intersects two arcs
-
-### Math Module
-
-The math module provides mathematical utilities for CAD operations.
-
-#### Matrix3x3
-
-```rust
-pub struct Matrix3x3 {
-    data: [[f64; 3]; 3],
-}
-```
-
-**Methods:**
-
-- `identity() -> Self` - Creates the identity matrix
-- `zero() -> Self` - Creates a zero matrix
-- `new(data: [[f64; 3]; 3]) -> Self` - Creates from array
-- `rotation(angle: f64) -> Self` - Creates a rotation matrix
-- `translation(dx: f64, dy: f64) -> Self` - Creates a translation matrix
-- `scale(sx: f64, sy: f64) -> Self` - Creates a scaling matrix
-- `determinant(&self) -> f64` - Calculates the determinant
-- `inverse(&self) -> Option<Self>` - Calculates the inverse matrix
-- `multiply(&self, other: &Self) -> Self` - Matrix multiplication
-- `transform_point(&self, point: Point) -> Point` - Transforms a point
-
-#### Transformation2D
-
-```rust
-pub struct Transformation2D {
-    matrix: Matrix3x3,
-}
-```
-
-**Methods:**
-
-- `identity() -> Self` - Creates an identity transformation
-- `translation(dx: f64, dy: f64) -> Self` - Creates a translation
-- `rotation(angle: f64) -> Self` - Creates a rotation about origin
-- `rotation_about(angle: f64, center: Point) -> Self` - Rotation about a point
-- `scale(sx: f64, sy: f64) -> Self` - Creates a scaling transformation
-- `scale_uniform(s: f64) -> Self` - Uniform scaling
-- `compose(&self, other: &Self) -> Self` - Composes two transformations
-- `inverse(&self) -> Option<Self>` - Calculates the inverse
-- `apply(&self, point: Point) -> Point` - Applies transformation to a point
-
-### Command Module
-
-The command module provides a command pattern implementation for CAD operations.
-
-#### Command
-
-```rust
-pub trait Command {
-    fn execute(&mut self, context: &mut CommandContext) -> Result<CommandResult, CadrsError>;
-    fn undo(&mut self, context: &mut CommandContext) -> Result<CommandResult, CadrsError>;
-    fn redo(&mut self, context: &mut CommandContext) -> Result<CommandResult, CadrsError>;
+pub trait Command: CommandClone {
     fn name(&self) -> &str;
-    fn is_reversible(&self) -> bool;
+    fn description(&self) -> &str;
+    fn execute(&self, ctx: &mut CommandContext) -> CommandResult;
+    fn undo(&self, ctx: &mut CommandContext) -> CommandResult;
+    fn preview(&self, ctx: &CommandContext) -> Option<Entity>;
+    fn requires_selection(&self) -> bool;
+    fn get_required_entity_types(&self) -> &[&'static str];
+    fn is_undoable(&self) -> bool;
+    // receive_input(&mut self, input: &str) has a default impl; interactive commands may override it
+}
+
+pub enum CommandResult { Success, Failed(String), Canceled, RequireInput(String) }
+```
+
+- `CommandContext`: `CommandContext::new(&mut doc)`; `get_document()` / `get_document_mut()`, `active_layer`, `current_ucs`, `selection_set` (`selection::SelectionSet`), `active_block`, `viewport`, `current_point`, `user_data`.
+- `CommandResult::is_success()` checks for success.
+- `CommandManager::new()`; `register_command(cmd) -> bool`, `execute_command(name, &mut ctx)`, `undo`; supports `start_command` / `continue_command` / `end_command`, `push_command` / `pop_command`, and `start_macro_recording` / `stop_macro_recording`.
+- `CommandRegistry`: command names are case-insensitive; `register`, `register_with_alias`, `add_alias`, `remove_alias`, `get`, `get_command_names`, `get_aliases`.
+- `CommandBuilder` / `GenericCommand` / `CommandType` (in `command::command`).
+- `command::command_history` additionally provides `CommandHistory`, `HistoryAction`, `HistoryActionType`, `HistorySnapshot` (independent of the same-named types in `history`).
+
+### history: Undo & History
+
+```rust
+use cadrs::history::{ActionType, HistoryAction, HistoryManager};
+
+let mut manager = HistoryManager::new(100); // recording starts on by default; default cap 500
+manager.record(HistoryAction::new(
+    ActionType::Add,
+    vec!["entity-1".to_string()],
+    "Add line",
+));
+assert!(manager.can_undo());
+let undone = manager.undo();  // Option<&HistoryAction>
+assert!(manager.can_redo());
+```
+
+- `HistoryAction::new(action_type, entity_ids, description)`, `HistoryAction::with_data(action_type, entity_ids, before_data, after_data, description)`; `set_user`, `get_entity_count`, `is_same_action`.
+- `ActionType`: `Add`, `Delete`, `Modify`, `Transform`, `LayerChange`, `VisibilityChange`, `BlockOperation`, `DimensionOperation`, `TextOperation`, `GroupOperation`, `BlockEdit`.
+- `HistoryManager`: `record`, `undo`, `redo`, `undo_n`, `redo_n`, `can_undo`, `can_redo`, `begin_transaction`, `commit_transaction`, `rollback_transaction`, `mark_saved`, `is_saved`. Operations inside a transaction are merged into one undo step.
+- `DocumentHistoryManager`, `HistoryEntry`, `UndoRedoState`, `HistoryListener`; `OpHistory`, `HistoryOp`.
+
+---
+
+## Interaction & Editing
+
+### selection
+
+- `SelectionSet`: ordered selection set (a `Vec<ObjectId>` internally) — `add`, `add_multiple`, `clear`, `get_selected() -> &[ObjectId]`, `toggle`, `select_all`.
+- `SelectionManager`: `add(id)`, `add_to_selection`, `toggle`, `select_all`, `clear_selection`, `get_selected()`, `get_selected_entities()`, `last_selection_mode()`, `set_last_selection_mode()`.
+- `SelectionMode`, `SelectionOption`, `SelectionFilter` (`SelectionFilter::all()`, etc.), `EntitySelector`.
+- Note: distinct from `data_structure::SelectionSet` (a `HashSet` named selection set).
+
+### snap: Object Snap
+
+```rust
+let mut snap = SnapManager::new();
+// defaults: enabled = true, snap_types = [EndPoint, MidPoint, Center, Intersection]
+// snap_radius = 10.0, snap_to_grid = true, snap_increment = 1.0
+snap.enable_snap_type(SnapType::EndPoint, true);
+snap.enable_grid_snapping(false);
+
+if let Some(hit) = snap.snap_point(cursor, &entities, None) {
+    // hit: Snapshot { point, snap_type, entity_id, sub_entity_index }
+    println!("{:?} @ {:?}", hit.snap_type, hit.point);
 }
 ```
 
-#### CommandManager
+- `SnapManager::snap_point(&self, cursor: Point, entities: &[Entity], reference: Option<Point>) -> Option<Snapshot>`.
+- Root exports: `SnapPoint`, `SnapType`, `SnapPriority`, `SnapCalculator`, `Snapshot`, `OsnapTracker`, `OsnapMode`, `OsnapSettings`, `OsnapMarker`.
+- Candidate helpers: `snap_candidates`, `intersection_candidates`, `intersection_candidates_capped`, `entity_segments_capped` (`snap::candidates`).
+
+### grid: Grid & Ortho
+
+- `Grid::new()`, `Grid::new_with_spacing(...)`, `enable`, `enable_snap`, `set_spacing`, `snap_to_grid(point)`, `get_grid_points`.
+- Root exports: `Grid`, `GridSettings`, `GridPoint`, `GridType`, `GridSnapStyle`, `Ortho`, `OrthoMode`, `OrthoSettings`.
+
+### edit: Transform & Edit
+
+- `Transform2D`: `translation`, `rotation`, `scale`, `uniform_scale`, `mirror_x`, `mirror_y`, `apply_to_point`.
+- Tools: `TransformTool`, `MoveTool`, `RotateTool`, `ScaleTool`, `MirrorTool`, `ArrayTool` (`transform_entity(&entity)` produces a new entity); `TransformType`.
+- Free functions: `transform_entity`, `rotate_about`, `scale_about`, `mirror_entity`.
+- Legacy grip management: `GripPoint`, `GripType`, `GripMode`, `GripHotSpot`, `GripManager`, `GripColors`, `GripEditHandler`.
+
+### grip_editor
+
+- `Grip`: `id: GripId`, `position: Point`, `grip_type`, `is_dragging`, `is_highlighted`; `start_drag`, `end_drag`, `move_to`, `move_by`.
+- `GripEditor`: `set_entity_grips`, `clear_all_grips`, `remove_entity_grips`, `get_all_grips`, `find_grip_at_point`, `start_drag`, `drag_to`, `end_drag`, `cancel_drag`, `update_entity_from_grips`.
+- `EntityGrips`, `GripOptions`, `GripId`, `GripType`.
+
+### layer: Layer Manager
+
+> **Different type** from `data_structure::Layer`: `layer::Layer` belongs to the layer manager subsystem and reuses `hatch::hatch::Color`.
+
+- `LayerManager::new()`: preloads layers `0`, `DEFPOINTS`, `VIEWPORT`, `CONSTRUCTION`; the default active layer is `"0"`.
+  - Fields: `layers: HashMap<String, Layer>`, `layer_groups`, `active_layer`, `layer_states`, `filters`.
+  - Methods: `create_layer`, `get_layer`, `get_layer_mut`, `delete_layer`, `rename_layer`, `set_active_layer`, `get_active_layer`, `get_active_layer_mut`, `create_layer_group`, `add_layer_to_group`, `remove_layer_from_group`, `get_group`, `apply_filter`, `create_filter`, `save_state`, `restore_state`, `available_states`, `all_layers`, `visible_layers`, `locked_layers`, `printable_layers`, `freeze_all`, `thaw_all`, `lock_all`, `unlock_all`.
+- `layer::Layer::new(name)` with builder-style helpers: `with_color`, `with_line_type`, `with_line_weight`, `with_description`, `with_plot_style`, `add_property`; `is_editable()`.
+- `LayerFilter`, `FilterCriteria`, `LayerGroup`, `LayerStateManager`, `PlotStyle`, etc.
+
+### line_type: Linetypes & Lineweights
+
+- `Linetype`, `LinetypePattern`, `LinetypeBuilder`, `LinetypeManager`, `Lineweight` (enum values in hundredths of a millimeter: `W0`, `W5`, `W9`, `W13`, `W15`, `W18`, `W20`, `W25`, `W30`, `W35`, `W40`, `W50`, `W53`, etc.).
+
+### group
+
+- `Group { name, description, members: Vec<ObjectId>, is_selectable, is_undoable, is_highlighted }`, `Group::new()` / `Default`.
+- `GroupManager` manages multiple groups.
+
+### constraint: Geometric Constraints
 
 ```rust
-pub struct CommandManager {
-    history: CommandHistory,
-    current_command: Option<Box<dyn Command>>,
-    context: CommandContext,
+pub enum GeometricConstraint {
+    Coincident, Perpendicular, Parallel, Tangent, Horizontal, Vertical,
+    EqualLength, EqualRadius, Symmetric, Midpoint, Center, Fix,
 }
 ```
 
-**Methods:**
+- `ConstraintEntity`: builder style `new()`, `with_type`, `with_first_entity`, `with_second_entity`, `with_first_point`, `with_second_point`.
+- `GeometricSolver::new()`: `add_entity(entity_id: &str, position: Point, angle: f64, length: f64)`, `add_constraint(ConstraintEntity) -> bool`, `remove_constraint`, `get_constraint`, `constraints_for_entity`, `validate_constraint`, `solve() -> &SolverState`, `set_entity_position`, `clear_constraints`, `constraint_count`, `is_fully_constrained`, `is_over_constrained`.
+- `SolverState`, `EntityState`.
+- Note: the earlier `ConstraintSolver` / `ConstraintSystem` live in the uncompiled `src/constraint/constraint_solver.rs` and are not public API.
 
-- `new(document: Weak<Document>) -> Self` - Creates a new command manager
-- `execute(&mut self, command: impl Command) -> Result<(), CadrsError>` - Executes a command
-- `undo(&mut self) -> Result<(), CadrsError>` - Undoes the last command
-- `redo(&mut self) -> Result<(), CadrsError>` - Redoes the last undone command
-- `is_undoable(&self) -> bool` - Checks if undo is available
-- `is_redoable(&self) -> bool` - Checks if redo is available
-- `clear_history(&mut self)` - Clears command history
-- `current_command_name(&self) -> Option<&str>` - Returns the current command name
+---
 
-#### CommandHistory
+## Dimensions & Annotation Objects
+
+### dimension
+
+- Construction and decomposition (`dimension::strokes`, partially re-exported at the `dimension` root):
+  - `make_linear(p1, p2, placement, text_height)`, `make_radial(center, radius, aim, diameter, text_height)`, `make_angular(vertex, ray1, ray2, text_height)` return `Option<Entity>` (`EntityType::Dimension`)
+  - `decompose(&entity)` decomposes a dimension into polyline strokes
+  - `text_strokes`, `text_width`
+- Types: `LinearDimension`, `AngularDimension`, `RadialDimension`, `OrdinateDimension`, `Leader`, `DimensionStyle`; dimension types implement `Into<Entity>` / `From<...> for Entity`.
+- Coordinates use world units; angles are in radians.
 
 ```rust
-pub struct CommandHistory {
-    undo_stack: Vec<Box<dyn Command>>,
-    redo_stack: Vec<Box<dyn Command>>,
-    max_history_size: usize,
+use cadrs::data_structure::Document;
+use cadrs::dimension::strokes::make_radial;
+use cadrs::geometry::Point;
+
+let mut doc = Document::new("dim".to_string());
+
+// make_radial(center, radius, aim, diameter, text_height) -> Option<Entity>
+let dim = make_radial(
+    Point::new2d(0.0, 0.0), // center
+    20.0,                   // radius
+    Point::new2d(20.0, 0.0),// aim point
+    false,                  // false = radial dimension, true = diametric dimension
+    2.5,                    // text height
+).expect("radial dimension");
+doc.add_entity(dim);
+```
+
+> See the rustdoc in `dimension::strokes` and `dimension::{linear, angular, radial, ordinate, leader}` for details.
+
+### text: Text & Multiline Text
+
+- `Text::new(content: String, position: Point, height: f64)`.
+- `TextBuilder::new().content(...).position(x, y)` / `.position_point(p)`, `.height(...)`, `.rotation(...)`, `.alignment(TextAlignment, TextVerticalAlignment)`, `.build()`.
+- `TextStyle { name, font_name, height, width_factor, oblique_angle, color: (u8, u8, u8), ... }`, defaults `"Standard"` / `"Arial"` / height `2.5`; `TextStyleManager` manages styles.
+- Enums: `TextAlignment`, `TextVerticalAlignment`; `FormattedText`, `TextFormatting`, `MText`.
+- `text::mtext`: `MTextParagraph`, `MTextSymbol`, `MTextBlock`, `MTextColumn`, `MTextWithColumns`, `MTextFlowDirection`, `MTextBullet`.
+- Note: `text::TextStyle` and `data_structure::TextStyle` are different types.
+
+### hatch: Hatch & Gradient Fills
+
+- `Hatch::new()` + builders: `with_pattern`, `with_gradient`, `with_boundary`, `with_boundaries`, `with_associativity`, `with_origin`, `with_rotation`, `with_scale`, `with_transparency`, `as_solid_fill`; `calculate_coverage()`, `is_point_inside(point)`.
+- `HatchPattern::new(name, description)`, `add_line(HatchLine)`, `add_dot(HatchDot)`, `with_angle`, `with_scale`, `as_double`, `as_single`, `generate_pattern_lines(bounding_box)`.
+- `HatchLine::new(angle, spacing)`, `HatchDot::new(position, spacing)`.
+- `GradientFill::new(gradient_type, color1, color2)` + `with_angle`, `with_shift`, `with_tint`, `as_one_color`.
+- `PatternLibrary`, `BoundaryPath`, `Color` (`Color::white()`, etc.).
+
+### geometric_tolerance
+
+- Root exports: `GeometricTolerance`, `FeatureControlFrame`, `ToleranceFrame`, `CompositeFrame`, `ToleranceSymbol`, `DatumReference`, `MaterialCondition`, `ToleranceModifier`, `DatumSystem`, etc.
+- Organizes tolerance data only, consumed by `dimension::leader` and the annotation/display layer; implemented in `src/geometric_tolerance.rs`.
+
+### multileader
+
+- `Multileader` (leader lines + arrowheads + content + layout parameters), `MultileaderBuilder`, `LeaderLine`, `Arrowhead`, `MultileaderStyle`, `MultileaderManager`, `LeaderType`. Angles are radians; points are world coordinates.
+
+### welding_symbol
+
+- `WeldingSymbol`, `BasicWeldSymbol`, `SupplementarySymbol`, `WeldDetail`, `FinishSymbol`, `RootSymbol`, `ContourSymbol`, `WeldReferenceLine`, `WeldingSymbolPlacement`.
+- Angles are stored as-is without degree/radian conversion; `Display` is for preview only.
+
+### surface_texture
+
+- `SurfaceTexture` (`symbol`, `value`, `unit`, `sampling_length`, `production_method`, `direction`, `allowance`, `symbol_placement`, etc.), `SurfaceTextureSymbol`, `SurfaceTextureAnnotation`, `SurfaceSymbol`, `TextureUnit`, `ProductionMethod`, `TextureDirection`, `SymbolPlacement`.
+
+### block_attribute / dynamic_block / parameter
+
+- **`block_attribute`**: `Attribute`, `AttributeDefinition` (`create_attribute`), `BlockTableRecord`, `BlockTable` (preloads built-in records starting with `*`, which cannot be deleted or renamed), `InsertEntity` (insertion point, scale, rotation in radians, attribute values, row/column array), `DrawingUnit`, `BlockUnit`.
+- **`dynamic_block`**: `DynamicBlock`, `BlockParameter`, `BlockAction`, `VisibilitySetting`, `GripPoint`, `DynamicBlockManager`, `ParameterType`, `ActionType`; distances in world units, angles in radians.
+- **`parameter`**: `Parameter` (`name`, `value`, `data_type`, `unit`, `minimum`, `maximum`, `step`, `expressions`, `constraints`, etc.), `ParameterValue`, `ParameterDataType`, `ParameterExpression`, `ParameterConstraint`, `ParameterManager`.
+
+---
+
+## Data Exchange & Presentation
+
+### io: Import / Export
+
+#### Direct Functions (most common)
+
+| Module | Function | Returns |
+|--------|----------|---------|
+| `io::dxf` | `export(&Document) -> String` | DXF text |
+| `io::dxf` | `import(&str) -> Result<Document, String>` | document |
+| `io::svg` | `export(&Document) -> Result<String, String>` | SVG text |
+| `io::svg` | `import(&str) -> Result<Document, String>` | document |
+| `io::eps` | `export(&Document) -> Result<String, String>` | EPS text |
+| `io::pdf` | `export(&Document) -> Result<Vec<u8>, String>` | PDF bytes |
+| `io::wmf` | `export(&Document) -> Result<Vec<u8>, String>` | WMF bytes |
+| `io::raster` | `export(&Document, RasterFormat) -> Result<Vec<u8>, String>` | bitmap bytes; `RasterFormat::{Png, Bmp, Jpeg, WebP}` |
+
+#### Format Types
+
+- Importers: `DXFImporter`, `SVGImporter`, `DWGImporter` (`io::dwg`), `IGESImporter` (`io::iges`), `STEPImporter` (`io::step`), each with `new()` and implementing `Importer`.
+- Exporters: `DXFExporter::new()` (default R2018; `io::dxf`), `SVGExporter::new()` (`io::svg`), `JSONExporter` (`io::exporter_impl`), `STEPExporter::new()` / `STEPVersion`, `IGESExporter::new()` / `IGESVersion` (`io::{step_exporter, iges_exporter}`).
+- `Importer` trait: `can_import(extension)`, `import_from_file`, `import_from_bytes`, etc.
+- `Exporter` trait: `can_export(extension)`, `export_to_file`, `export_to_bytes`, etc.
+
+#### Registries and Unified Entry Point
+
+```rust
+use cadrs::io::importer_impl::ImporterRegistry;
+use cadrs::io::exporter_impl::ExporterRegistry;
+
+let importers = ImporterRegistry::new(); // preloads DXF / SVG / DWG / IGES / STEP
+let doc = importers.import_from_file("drawing.dxf").expect("import");
+
+let exporters = ExporterRegistry::new(); // preloads DXF / SVG / JSON
+exporters.export_to_file(&doc, "drawing.svg").expect("export");
+let bytes = exporters.export_to_bytes(&doc, "dxf").expect("export bytes");
+```
+
+- `ExporterRegistry`: `get_exporter(ext)`, `supported_formats()`, `export_to_file(doc, filename)`, `export_to_bytes(doc, ext)`.
+- `ImporterRegistry`: `get_importer(ext)`, `import_from_file(filename)`.
+- `UnifiedDataExchange::new()` + `register_importer` / `register_exporter`, `import_file(filename, Option<ImportOptions>)`, `export_file(doc, filename, Option<ExportOptions>)`, `import_from_data`, `export_to_data`, `supported_import_formats` / `supported_export_formats`, `detect_format`. **Note**: `FormatRegistry` currently uses the placeholder extension `"unknown"` as its registration key, so dispatch by extension does not work yet; also `new()` starts with an empty registry, so you must register manually.
+- `FormatRegistry::new()`; option types `ImportOptions`, `ExportOptions`, `LengthUnit`, `LayerMappingMode`, `EntityFilter`, `CoordinateSystem`; format descriptor `FormatInfo` and static list `SUPPORTED_FORMATS` (for display and selection only).
+- `io::Error` variants: `Io`, `UnsupportedFormat`, `ParseError`, `ExportError`, `RegistrationError`, `ConversionError`.
+
+### render
+
+#### Viewport and Tessellation
+
+```rust
+use cadrs::render::{ViewRect, Viewport};
+use cadrs::render::tessellation::{document_bbox, entity_fills, entity_polylines};
+
+let mut viewport = Viewport::new(); // default 800x600, zoom 1.0
+viewport.zoom_extents(ViewRect::new(min_x, min_y, max_x, max_y));
+
+let (sx, sy) = viewport.world_to_screen(point.x, point.y);
+let polylines: Vec<(Vec<cadrs::geometry::Point>, bool)> = entity_polylines(&entity);
+let fills = entity_fills(&entity);
+let bbox = document_bbox(&doc); // Option<(Point, Point)>
+```
+
+- `Viewport`: `new()`, `world_to_screen(x, y)`, `screen_to_world`, `set_view`, `pan`, `zoom_at`, `zoom_extents(ViewRect)`.
+- `ViewRect::new(min_x, min_y, max_x, max_y)`.
+- `tessellation::{entity_polylines, entity_fills, document_bbox, geometry_polylines}`.
+
+#### `Renderer` Trait and `RenderStyle`
+
+```rust
+use cadrs::render::svg_renderer::SVGRendererImpl;
+use cadrs::render::{RenderStyle, Renderer};
+
+let mut renderer = SVGRendererImpl::new(800, 600);
+renderer.clear((255, 255, 255));
+renderer.draw_line(0.0, 0.0, 100.0, 50.0, &RenderStyle::default());
+let svg: String = renderer.get_svg_content();
+```
+
+- `Renderer` trait methods: `initialize`, `clear`, `draw_line`, `draw_circle`, `draw_arc`, `draw_polyline`, `draw_point`, `draw_text`, `draw_text_enhanced`, `present`, `flush`.
+- `RenderStyle`: `color: (u8, u8, u8)`, `line_width`, `line_pattern`, `fill`, `anti_aliasing`, default black.
+- `RenderQueue` (`new(viewport)`, `add_entity`, `clear`, `sort_by_layer`, `entities`), `RenderBuffer`, `LinePattern`, `EntityRenderer`.
+- `render::renderer` and `render::svg_renderer` are both re-exported by the `render` root (`Renderer`, `RenderStyle`, etc.).
+
+#### `RenderBackend` Trait and Backends
+
+- `RenderBackend`: framebuffer/texture-oriented backend interface; `BackendType`, `BackendCapabilities`, `RenderingContext`.
+- `SoftwareRenderer` (CPU framebuffer), `SVGRenderer` (SVG text), plus platform backend skeletons in `render_backend`: `GPURenderer`, `Direct2DRenderer`, `D3D11Renderer`, `MetalRenderer`, `OpenGLRenderer`, `VulkanRenderer`, `WebGLRenderer`.
+- `render::gpu_renderer::WGPURenderer`: `#[cfg(feature = "gpu")]`, based on `wgpu`.
+- `render::SoftwareRenderer` and `render::SVGRenderer` (in `software_renderer`) are distinct same-named types from `render::render_backend::SoftwareRenderer` / `SVGRenderer`; `SVGRendererImpl` is a third type.
+
+### measurement
+
+- `MeasurementCalculator`; `DistanceMeasurement`, `AngleMeasurement`, `AreaMeasurement`, `RadiusMeasurement`, `ArcLengthMeasurement`; free functions `entity_length`, `entity_area`; `MeasurementResult { value, unit, display }`, `MeasurementUnit::{Millimeters, Centimeters, Meters, Inches, Feet, Degrees, ...}`.
+
+### spatial: Spatial Indexes
+
+- `BoundingBox2D` (`new`, `from_points`, `center`, `width`, `height`, `area`, `contains_point`, `intersects`, `contains`, `union`, `intersection`, `expand`, `is_empty`, `diagonal_length`).
+- `SpatialObject` trait; `RTree<T>` (`new`, `insert`, `query_point`, `query_bbox`, `query_radius`, `nearest_neighbor`, `clear`, `is_empty`, `len`).
+- `QuadtreeNode<T>`, `GridIndex<T>`, `SpatialIndexFactory`, `SpatialIndexEntry<T>`.
+- Legacy `geometry/spatial_index.rs` (`QuadTree`, `BVH`) is uncompiled.
+
+### layout: Layout & Plot
+
+- `PaperSize` / `PaperUnit` / `PaperOrientation` (dimensions in millimeters).
+- `PlotSettings` (device, paper, scale, rotation, plot style table, etc.), `PlotRotation` (degrees).
+- `Layout` (paper size, margins, printable area; millimeters), `Viewport` (layout viewport: model-space view range, scale, snap/grid settings).
+- `LayoutManager` (manages layouts by index, initially `Layout1` and `Layout2`, and separately holds the model-space layout).
+- Note: `layout::Viewport` and `render::Viewport` are different types.
+
+### sheet_set / xref / xdata / ole
+
+- **`sheet_set`**: `SheetSet`, `Sheet`, `SheetSetManager`, `RevisionTable`, `SheetCategory`.
+- **`xref`**: `XrefManager`, `XrefDefinition`, `XrefInstance`, `XrefType::{Dwg, Dwf, Dxf, Pdf, Image, Dgn, Scene}`.
+- **`xdata`**: `XData { app_name, data: Vec<XDataItem> }`, `XDataSet`, `XDataItem`, `ExtendedDataRegistry`.
+- **`ole`**: `OleObject`, `OleManager`, `OleObjectType::{Embed, Link, Olev1, Olev2, Ocx, Package}`.
+
+### performance
+
+- `SimpleArena` (`new(capacity)`, `reset`, `capacity`, `used`, `allocate(size) -> Option<&mut [u8]>`).
+- `ObjectPool<T>` (`new(max_size)`, `get() -> T`, `release(obj)`, `size()`).
+- `ParallelBatcher<T>` (`new(batch_size)`, `process_batches(items, f) -> Vec<R>`).
+
+---
+
+## Complete Example
+
+```rust
+use cadrs::data_structure::layer::{Color, Layer};
+use cadrs::data_structure::{make_circle, make_line, Document};
+use cadrs::geometry::Point;
+use cadrs::io::{dxf, svg};
+
+fn main() {
+    let mut doc = Document::new("demo".to_string());
+
+    let mut layer = Layer::new("Walls".to_string());
+    layer.set_color(Color { red: 255, green: 64, blue: 0 });
+    let layer_id = doc.add_layer(layer);
+
+    let mut line = make_line(Point::new2d(0.0, 0.0), Point::new2d(100.0, 0.0));
+    line.set_layer_id(layer_id);
+    doc.add_entity(line);
+    doc.add_entity(make_circle(Point::new2d(50.0, 0.0), 20.0));
+
+    // DXF text import/export
+    let dxf_text = dxf::export(&doc);
+    let roundtrip = dxf::import(&dxf_text).expect("valid DXF");
+    assert!(!roundtrip.entities().is_empty());
+
+    // SVG export
+    let svg_text = svg::export(&doc).expect("svg export");
+    std::fs::write("demo.svg", svg_text).expect("write");
 }
 ```
 
-**Methods:**
+More runnable examples can be found in `tests/dimension_integration.rs` and module rustdoc.
 
-- `new(max_size: usize) -> Self` - Creates history with maximum size
-- `push(&mut self, command: Box<dyn Command>)` - Adds a command to history
-- `undo(&mut self) -> Option<Box<dyn Command>>` - Pops the last command for undo
-- `redo(&mut self) -> Option<Box<dyn Command>>` - Pops the last undone command
-- `can_undo(&self) -> bool` - Checks if undo is available
-- `can_redo(&self) -> bool` - Checks if redo is available
-- `clear(&mut self)` - Clears all history
-
-### Render Module
-
-The render module provides rendering capabilities for CAD entities.
-
-#### Renderer
-
-```rust
-pub trait Renderer {
-    fn initialize(&mut self) -> Result<(), RenderError>;
-    fn begin_frame(&mut self) -> Result<(), RenderError>;
-    fn end_frame(&mut self) -> Result<(), RenderError>;
-    fn draw_entity(&mut self, entity: &Entity) -> Result<(), RenderError>;
-    fn set_viewport(&mut self, viewport: &Viewport) -> Result<(), RenderError>;
-    fn clear(&mut self, color: Color) -> Result<(), RenderError>;
-}
-```
-
-Implementations: `SoftwareRenderer`, `GPURenderer`, `SVGRenderer`
-
-#### Viewport
-
-```rust
-pub struct Viewport {
-    origin: Point,
-    size: Size,
-    zoom: f64,
-    rotation: f64,
-    view_matrix: Matrix3x3,
-}
-```
-
-**Methods:**
-
-- `new(origin: Point, size: Size) -> Self` - Creates a new viewport
-- `set_origin(&mut self, origin: Point)` - Sets the viewport origin
-- `set_size(&mut self, size: Size)` - Sets the viewport size
-- `zoom(&self) -> f64` - Returns the zoom level
-- `set_zoom(&mut self, zoom: f64)` - Sets the zoom level
-- `zoom_extents(&mut self, bounding_box: BoundingBox)` - Zooms to fit a bounding box
-- `world_to_screen(&self, point: Point) -> Point` - Converts world coordinates to screen
-- `screen_to_world(&self, point: Point) -> Point` - Converts screen coordinates to world
-
-#### SVGRenderer
-
-```rust
-pub struct SVGRenderer {
-    svg: SVGDocument,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new SVG renderer
-- `set_size(&mut self, width: f64, height: f64)` - Sets the SVG dimensions
-- `add_layer(&mut self, name: &str, color: Color)` - Adds a layer
-- `add_entity(&mut self, entity: &Entity) -> Result<(), RenderError>` - Adds an entity
-- `add_text(&mut self, text: &Text) -> Result<(), RenderError>` - Adds text
-- `add_dimension(&mut self, dimension: &Dimension) -> Result<(), RenderError>` - Adds a dimension
-- `save(&self, path: &Path) -> Result<(), std::io::Error>` - Saves to file
-- `to_string(&self) -> String` - Returns the SVG as a string
-
-### I/O Module
-
-The I/O module provides file import and export capabilities.
-
-#### Exporter
-
-```rust
-pub trait Exporter {
-    fn export(&self, document: &Document, stream: &mut dyn Write) -> Result<(), IoError>;
-    fn extension(&self) -> &str;
-    fn format_name(&self) -> &str;
-}
-```
-
-Implementations: `DXFExporter`, `IGESExporter`, `STEPExporter`, `SVGExporter`
-
-#### Importer
-
-```rust
-pub trait Importer {
-    fn import_document(&self, stream: &mut dyn Read) -> Result<Document, IoError>;
-    fn extension(&self) -> &str;
-    fn format_name(&self) -> &str;
-    fn can_import(&self) -> bool;
-}
-```
-
-Implementations: `DXFImporter`, `IGESImporter`, `STEPImporter`, `SVGImporter`
-
-#### DXFExporter
-
-```rust
-pub struct DXFExporter;
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new DXF exporter
-- `export(&self, document: &Document, stream: &mut dyn Write) -> Result<(), IoError>` - Exports to DXF format
-
-#### DXFImporter
-
-```rust
-pub struct DXFImporter;
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new DXF importer
-- `import_document(&self, stream: &mut dyn Read) -> Result<Document, IoError>` - Imports from DXF format
-
-### Constraint Module
-
-The constraint module provides geometric constraint solving capabilities.
-
-#### ConstraintSolver
-
-```rust
-pub struct ConstraintSolver {
-    variables: Vec<Variable>,
-    constraints: Vec<Box<dyn Constraint>>,
-    solver: Box<dyn SolverAlgorithm>,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new constraint solver
-- `add_variable(&mut self, name: &str, initial_value: f64) -> VariableId` - Adds a variable
-- `add_constraint(&mut self, constraint: impl Constraint) -> Result<ConstraintId, ConstraintError>` - Adds a constraint
-- `remove_constraint(&mut self, id: ConstraintId) -> Result<(), ConstraintError>` - Removes a constraint
-- `solve(&mut self) -> Result<SolveResult, SolverError>` - Solves the constraint system
-- `set_variable_value(&mut self, id: VariableId, value: f64)` - Sets a variable value
-- `get_variable_value(&self, id: VariableId) -> f64` - Gets a variable value
-- `add_equality(&mut self, expr1: &Expression, expr2: &Expression) -> Result<ConstraintId, ConstraintError>` - Adds equality constraint
-
-### Dimension Module
-
-The dimension module provides dimension annotation functionality.
-
-#### Dimension
-
-```rust
-pub trait Dimension {
-    fn dimension_type(&self) -> DimensionType;
-    fn measurement(&self) -> f64;
-    fn text(&self) -> &str;
-    fn set_text(&mut self, text: &str);
-    fn update_measurement(&mut self);
-}
-```
-
-Implementations: `LinearDimension`, `AngularDimension`, `RadialDimension`, `OrdinateDimension`
-
-#### LinearDimension
-
-```rust
-pub struct LinearDimension {
-    attachment_point: AttachmentPoint,
-    dimension_line_location: Point,
-    text_position: Point,
-    measurement: f64,
-    text: String,
-    tolerance: Option<Tolerance>,
-}
-```
-
-**Methods:**
-
-- `new(attachment: AttachmentPoint, location: Point) -> Self` - Creates a linear dimension
-- `attachment_point(&self) -> AttachmentPoint` - Returns the attachment point
-- `dimension_line_location(&self) -> Point` - Returns the dimension line location
-- `set_text_position(&mut self, pos: Point)` - Sets the text position
-- `measurement(&self) -> f64` - Returns the measurement value
-- `tolerance(&self) -> Option<&Tolerance>` - Returns the tolerance
-
-#### AngularDimension
-
-```rust
-pub struct AngularDimension {
-    center: Point,
-    start_line: Line,
-    end_line: Line,
-    arc_radius: f64,
-    text_position: Point,
-    measurement: f64,
-    text: String,
-}
-```
-
-**Methods:**
-
-- `new(center: Point, start_line: Line, end_line: Line) -> Self` - Creates an angular dimension
-- `center(&self) -> Point` - Returns the center point
-- `arc_radius(&self) -> f64` - Returns the arc radius
-- `measurement(&self) -> f64` - Returns the angle in degrees
-
-#### RadialDimension
-
-```rust
-pub struct RadialDimension {
-    center: Point,
-    arc: Arc,
-    text_position: Point,
-    leader_length: f64,
-}
-```
-
-**Methods:**
-
-- `new(center: Point, arc: Arc) -> Self` - Creates a radial dimension
-- `center(&self) -> Point` - Returns the center point
-- `radius(&self) -> f64` - Returns the radius
-- `diameter(&self) -> f64` - Returns the diameter
-
-### Text Module
-
-The text module provides text annotation capabilities.
-
-#### Text
-
-```rust
-pub struct Text {
-    position: Point,
-    content: String,
-    height: f64,
-    rotation: f64,
-    width_factor: f64,
-    style: TextStyle,
-    horizontal_alignment: HorizontalAlignment,
-    vertical_alignment: VerticalAlignment,
-}
-```
-
-**Methods:**
-
-- `new(position: Point, content: &str) -> Self` - Creates a new text entity
-- `position(&self) -> Point` - Returns the insertion point
-- `content(&self) -> &str` - Returns the text content
-- `set_content(&mut self, content: &str)` - Sets the text content
-- `height(&self) -> f64` - Returns the text height
-- `set_height(&mut self, height: f64)` - Sets the text height
-- `style(&self) -> &TextStyle` - Returns the text style
-- `set_style(&mut self, style: TextStyle)` - Sets the text style
-- `rotation(&self) -> f64` - Returns the rotation angle in degrees
-- `bounds(&self) -> BoundingBox` - Returns the bounding box
-
-#### TextStyle
-
-```rust
-pub struct TextStyle {
-    name: String,
-    font: String,
-    height: f64,
-    width_factor: f64,
-    oblique_angle: f64,
-    is_upside_down: bool,
-    is_backwards: bool,
-}
-```
-
-**Methods:**
-
-- `standard() -> Self` - Returns the standard text style
-- `new(name: &str) -> Self` - Creates a new text style
-- `name(&self) -> &str` - Returns the style name
-- `font(&self) -> &str` - Returns the font name
-- `set_font(&mut self, font: &str)` - Sets the font
-
-#### MText
-
-```rust
-pub struct MText {
-    position: Point,
-    content: String,
-    height: f64,
-    width: f64,
-    style: TextStyle,
-    attachment: MTextAttachment,
-    line_spacing: f64,
-}
-```
-
-**Methods:**
-
-- `new(position: Point, content: &str) -> Self` - Creates a new mtext entity
-- `content(&self) -> &str` - Returns the full text content
-- `append(&mut self, text: &str)` - Appends text to mtext
-- `add_symbol(&mut self, symbol: MTextSymbol)` - Adds a special symbol
-- `add_field(&mut self, field: Field)` - Adds a field
-
-### Snap Module
-
-The snap module provides object snapping functionality.
-
-#### SnapPoint
-
-```rust
-pub struct SnapPoint {
-    point: Point,
-    snap_type: SnapType,
-    source_entity: EntityId,
-    display_marker: Option<Marker>,
-}
-```
-
-**Methods:**
-
-- `new(point: Point, snap_type: SnapType, source: EntityId) -> Self` - Creates a snap point
-- `point(&self) -> Point` - Returns the snap point location
-- `snap_type(&self) -> SnapType` - Returns the snap type
-- `source_entity(&self) -> EntityId` - Returns the source entity ID
-
-#### OSnap
-
-```rust
-pub struct OSnap {
-    enabled: bool,
-    snap_points: Vec<SnapPoint>,
-    aperture_size: f64,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new OSnap manager
-- `enable(&mut self)` - Enables object snapping
-- `disable(&mut self)` - Disables object snapping
-- `is_enabled(&self) -> bool` - Checks if enabled
-- `add_snap_point(&mut self, snap: SnapPoint)` - Adds a snap point
-- `find_snap_points(&self, cursor: Point, tolerance: f64) -> Vec<SnapPoint>` - Finds snap points near cursor
-- `set_aperture(&mut self, size: f64)` - Sets the aperture size
-
-### Edit Module
-
-The edit module provides entity editing capabilities.
-
-#### Transformation
-
-```rust
-pub struct Transformation {
-    translation: Option<Vector2D>,
-    rotation: Option<f64>,
-    scale: Option<Vector2D>,
-    mirror_line: Option<Line>,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates an identity transformation
-- `with_translation(&mut self, translation: Vector2D) -> &mut Self` - Adds translation
-- `with_rotation(&mut self, angle: f64, center: Point) -> &mut Self` - Adds rotation
-- `with_scale(&mut self, scale: Vector2D, center: Point) -> &mut Self` - Adds scaling
-- `with_mirror(&mut self, line: Line) -> &mut Self` - Adds mirroring
-- `apply(&self, entity: &mut Entity)` - Applies transformation to an entity
-
-#### GripEditor
-
-```rust
-pub struct GripEditor {
-    grips: HashMap<EntityId, Vec<Grip>>,
-    active_grip: Option<ActiveGrip>,
-    grip_size: f64,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new grip editor
-- `add_entity(&mut self, entity: &Entity)` - Adds grips for an entity
-- `remove_entity(&mut self, id: EntityId)` - Removes grips for an entity
-- `find_grip_at(&self, point: Point, tolerance: f64) -> Option<ActiveGrip>` - Finds grip at point
-- `move_grip(&mut self, grip: ActiveGrip, delta: Vector2D)` - Moves a grip
-- `set_grip_size(&mut self, size: f64)` - Sets the visual grip size
-- `clear(&mut self)` - Clears all grips
-
-#### Grip
-
-```rust
-pub struct Grip {
-    position: Point,
-    grip_type: GripType,
-    is_mandatory: bool,
-}
-```
-
-**Methods:**
-
-- `new(position: Point, grip_type: GripType) -> Self` - Creates a new grip
-- `position(&self) -> Point` - Returns the grip position
-- `grip_type(&self) -> GripType` - Returns the grip type
-
-### Grid Module
-
-The grid module provides grid functionality for drafting.
-
-#### Grid
-
-```rust
-pub struct Grid {
-    is_visible: bool,
-    is_snap_enabled: bool,
-    spacing: Vector2D,
-    major_line_every: usize,
-    origin: Point,
-    limits: BoundingBox,
-    sub_divisions: usize,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a default grid
-- `set_visible(&mut self, visible: bool)` - Sets visibility
-- `is_visible(&self) -> bool` - Checks if visible
-- `enable_snap(&mut self)` - Enables snap to grid
-- `disable_snap(&mut self)` - Disables snap to grid
-- `is_snap_enabled(&self) -> bool` - Checks if snap is enabled
-- `spacing(&self) -> Vector2D` - Returns the grid spacing
-- `set_spacing(&mut self, spacing: Vector2D)` - Sets the grid spacing
-- `snap(&self, point: Point) -> Point` - Snaps a point to the grid
-- `set_origin(&mut self, origin: Point)` - Sets the grid origin
-
-### Performance Module
-
-The performance module provides utilities for optimizing CAD operations.
-
-#### Parallel
-
-```rust
-pub struct Parallel;
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a parallel processor
-- `map<T, R, F>(&self, data: &[T], f: F) -> Vec<R>` - Parallel map operation
-- `reduce<T, F>(&self, data: &[T], f: F) -> T` - Parallel reduce operation
-- `filter_map<T, R, F>(&self, data: &[T], f: F) -> Vec<R>` - Parallel filter-map
-- `geometry_bvh<T: Bounded>(&self, objects: &[T]) -> BVH` - Builds a BVH for geometry
-
-#### Memory
-
-```rust
-pub struct Memory;
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a memory manager
-- `allocate(&self, size: usize) -> *mut u8` - Allocates memory
-- `deallocate(&self, ptr: *mut u8)` - Deallocates memory
-- `reallocate(&self, ptr: *mut u8, new_size: usize) -> *mut u8` - Reallocates memory
-- `set_memory_pool(&self, pool: MemoryPool)` - Sets a custom memory pool
-- `optimize_for_geometry(&self, entities: &[Entity])` - Optimizes memory for geometry entities
-
-### Selection Module
-
-The selection module provides entity selection functionality.
-
-#### Selection
-
-```rust
-pub struct Selection {
-    selected_entities: BTreeSet<EntityId>,
-    selection_mode: SelectionMode,
-    selection_window: Option<SelectionWindow>,
-    cross_selection: bool,
-}
-```
-
-**Methods:**
-
-- `new() -> Self` - Creates a new selection
-- `select(&mut self, id: EntityId)` - Selects an entity
-- `deselect(&mut self, id: EntityId)` - Deselects an entity
-- `select_all(&mut self, document: &Document)` - Selects all visible entities
-- `clear(&mut self)` - Clears all selections
-- `is_selected(&self, id: EntityId) -> bool` - Checks if entity is selected
-- `selected_count(&self) -> usize` - Returns the count of selected entities
-- `window_select(&mut self, window: SelectionWindow, add: bool)` - Performs window selection
-- `set_selection_mode(&mut self, mode: SelectionMode)` - Sets the selection mode
-- `add_to_selection(&mut self, id: EntityId)` - Adds to selection without clearing
-
-### Hatch Module
-
-The hatch module provides hatching functionality for closed areas.
-
-#### Hatch
-
-```rust
-pub struct Hatch {
-    pattern_name: String,
-    pattern_scale: f64,
-    pattern_angle: f64,
-    boundary_curves: Vec<Box<dyn Curve>>,
-    islands: Vec<HatchIsland>,
-    origin_point: Point,
-    is_associative: bool,
-}
-```
-
-**Methods:**
-
-- `new(pattern_name: &str) -> Self` - Creates a new hatch
-- `set_pattern(&mut self, name: &str, scale: f64, angle: f64)` - Sets the hatch pattern
-- `add_boundary(&mut self, curve: Box<dyn Curve>)` - Adds a boundary curve
-- `set_origin(&mut self, point: Point)` - Sets the hatch origin
-- `generate_pattern(&self) -> Vec<Line>` - Generates the hatch lines
-- `is_point_inside(&self, point: Point) -> bool` - Tests if point is inside hatch
-
-#### HatchPattern
-
-```rust
-pub struct HatchPattern {
-    name: String,
-    description: String,
-    angle: f64,
-    scale: f64,
-    pattern_lines: Vec<PatternLine>,
-}
-```
-
-**Methods:**
-
-- `standard() -> &'static Self` - Returns the standard hatch pattern
-- `dots() -> &'static Self` - Returns the dot pattern
-- `angled() -> &'static Self` - Returns an angled pattern
-- `cross() -> &'static Self` - Returns a cross hatch pattern
-
-## Error Handling
-
-### CadrsError
-
-```rust
-#[derive(Debug, Error)]
-pub enum CadrsError {
-    #[error("Entity not found: {0}")]
-    EntityNotFound(EntityId),
-    
-    #[error("Layer not found: {0}")]
-    LayerNotFound(String),
-    
-    #[error("Invalid operation: {0}")]
-    InvalidOperation(String),
-    
-    #[error("Geometry error: {0}")]
-    GeometryError(String),
-    
-    #[error("I/O error: {0}")]
-    IoError(#[from] std::io::Error),
-    
-    #[error("Constraint error: {0}")]
-    ConstraintError(String),
-    
-    #[error("Solver error: {0}")]
-    SolverError(String),
-    
-    #[error("Render error: {0}")]
-    RenderError(String),
-}
-```
-
-## Usage Examples
-
-### Basic Document Operations
-
-```rust
-use cadrs::prelude::*;
-
-fn main() -> Result<(), CadrsError> {
-    // Create a new document
-    let mut doc = Document::new();
-    
-    // Add a layer
-    let layer_id = doc.add_layer(Layer::new("MyLayer"))?;
-    
-    // Create entities
-    let line = Line::new(Point::new(0.0, 0.0), Point::new(10.0, 10.0));
-    let circle = Circle::new(Point::new(5.0, 5.0), 3.0);
-    
-    // Add to document
-    doc.add_entity(&line)?;
-    doc.add_entity(&circle)?;
-    
-    Ok(())
-}
-```
-
-### Geometric Transformations
-
-```rust
-fn transform_example() {
-    let point = Point::new(10.0, 10.0);
-    let transform = Transformation2D::rotation(std::f64::consts::PI / 4.0);
-    let rotated = transform.apply(point);
-    
-    let scale = Transformation2D::scale_uniform(2.0);
-    let scaled = scale.apply(point);
-}
-```
-
-### File I/O
-
-```rust
-use cadrs::io::{DXFExporter, DXFImporter, Exporter, Importer};
-
-fn io_example() -> Result<(), CadrsError> {
-    let doc = Document::new();
-    
-    // Export to DXF
-    let exporter = DXFExporter;
-    let mut output = Vec::new();
-    exporter.export(&doc, &mut output)?;
-    
-    // Import from DXF
-    let importer = DXFImporter;
-    let imported_doc = importer.import_document(&mut &output[..])?;
-    
-    Ok(())
-}
-```
-
-### Rendering with SVG
-
-```rust
-fn svg_example(document: &Document) -> Result<(), CadrsError> {
-    let mut renderer = SVGRenderer::new();
-    renderer.set_size(800.0, 600.0);
-    
-    for entity in document.entities() {
-        renderer.add_entity(entity)?;
-    }
-    
-    renderer.save(Path::new("output.svg"))?;
-    Ok(())
-}
-```
-
-### Command System
-
-```rust
-fn command_example() {
-    let doc = Document::new();
-    let manager = CommandManager::new(&doc);
-    
-    // Commands can be executed through the command manager
-    // They support undo/redo functionality
-}
-```
+---
 
 ## Feature Flags
 
-The following feature flags control which modules are compiled:
+| Feature | Default | Actual Effect |
+|---------|:-------:|---------------|
+| `geometry` / `math` / `data_structure` / `render` | ✅ | No conditional compilation currently (modules are always available) |
+| `io` | ✅ | Enables the `quick_xml::Error` → `CadError` conversion in `error.rs`; the rest of I/O compiles always |
+| `boolean` | ❌ | Enables the `geometry::boolean` module |
+| `gpu` | ❌ | Enables `render::gpu_renderer::WGPURenderer` and pulls in optional dependency `wgpu` |
+| `nurbs` / `polyline` / `ellipse` | ❌ | Enables corresponding intersection functions in `geometry::intersection` |
+| `api` / `performance` / `constraint` | ❌ | Currently gate no code (corresponding modules always compile) |
 
-| Flag | Description |
-|------|-------------|
-| `geometry` | Enable geometry primitives (default) |
-| `math` | Enable mathematical utilities (default) |
-| `data_structure` | Enable document management (default) |
-| `io` | Enable file I/O support (default) |
-| `render` | Enable rendering engine (default) |
-| `api` | Enable high-level API |
-| `performance` | Enable performance utilities |
-| `boolean` | Enable boolean operations |
-| `constraint` | Enable constraint solving |
-| `gpu` | Enable GPU rendering features |
+Rely on the actual `#[cfg(feature = "...")]` in the source; see [Architecture §10](docs/ARCHITECTURE.md#10-feature-flag-gating).
 
-## License
+---
 
-MIT License - see [LICENSE](LICENSE) file for details.
+## Error Handling Cheat Sheet
+
+| Scenario | Type |
+|----------|------|
+| General computation, validation | `cadrs::error::{CadError, CadResult}` |
+| Plugins and public API | `cadrs::api::error::{CADError, CADResult}` |
+| I/O abstraction layer | `cadrs::io::Error` |
+| Direct format functions | `Result<_, String>` (`io::dxf::export` returns `String` directly) |
+
+Common constructors: `CadError::geometry(msg)`, `CadError::validation(msg)`, `CadError::layer(msg, "Walls")`, `CadError::snap(msg, "Endpoint")`.
+
+---
+
+## Known Limitations
+
+- `Document::bounding_box` / `Entity::bounding_box` support only Point / Line / Circle.
+- `UnifiedDataExchange` / `FormatRegistry` cannot currently dispatch by extension; use the direct functions or `ImporterRegistry` / `ExporterRegistry`.
+- `DXFExporter` actually writes only lines, circles, arcs, polylines, and decomposed dimensions.
+- Several legacy source files are uncompiled; see the [architecture source map](docs/ARCHITECTURE.md#11-source-map).
+- `Cargo.toml` has `license = "Apache-2.0"` while `LICENSE` is MIT; `LICENSE` prevails.
